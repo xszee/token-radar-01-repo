@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, existsSync, mkdirSync, cpSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, cpSync, rmSync, statSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -170,6 +170,7 @@ try {
   console.log(`Board rows: ${rows.length}; watchlist rows: ${watchRows.length}; below-floor rows: ${belowRows.length}`);
   console.log(`Board self-check: passed`);
   console.log(JSON.stringify(calibration, null, 2));
+  console.log(`Run summary: rows=${rows.length}; top=${rows[0]!.slug}; implied_value_usd=${rows[0]!.implied_value_usd}; dossier_bytes=${statSync(join(out, 'dossier.json')).size}`);
 } catch (error) {
   if (process.exitCode !== 1) process.exitCode = 1;
   const message = error instanceof Error ? error.message : String(error);

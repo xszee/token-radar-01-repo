@@ -47,13 +47,17 @@
     $('detailBackdrop').hidden = false;
   }
   function sandbox() {
-    const base = Math.max(0, Number($('sandboxBase').value) || 0), weight = Number($('growthWeight').value) || 0, floor = Math.max(0, Math.min(1, Number($('maturityFloor').value) || 0));
+    const rawBase = $('sandboxBase').value.trim();
+    const hasOverride = rawBase !== '' && Number.isFinite(Number(rawBase));
+    const flatBase = hasOverride ? Math.max(0.02, Math.min(1, Number(rawBase))) : null;
+    const weight = Number($('growthWeight').value) || 0, floor = Math.max(0, Math.min(1, Number($('maturityFloor').value) || 0));
     const ranked = rows.map(r => {
       const g = 1 + (Math.max(-60, Math.min(120, Number(r.growth_percent_used) || 0)) / 100) * weight;
       const maturity = floor + (Math.max(0, Math.min(1095, Number(r.age_days) || 0)) / 1095) * (1-floor);
+      const base = flatBase ?? r.base_multiplier;
       return { ...r, sandboxValue: Math.max(1, Math.round(r.tvl_usd * base * g * maturity)) };
     }).sort((a,b) => b.sandboxValue-a.sandboxValue || b.tvl_usd-a.tvl_usd || a.slug.localeCompare(b.slug));
-    $('sandboxResults').innerHTML = ranked.slice(0,12).map((r,i) => `<div class="sandbox-chip"><b>${String(i+1).padStart(2,'0')} · ${fmtUsd(r.sandboxValue)}</b>${esc(r.name)}<span> · ${esc(r.category || 'Uncategorized')}</span></div>`).join('');
+    $('sandboxResults').innerHTML = ranked.slice(0,12).map((r,i) => `<div class="sandbox-chip"><b>${String(i+1).padStart(2,'0')} · ${fmtUsd(r.sandboxValue)} <span>Board #${String(r.rank).padStart(2,'0')}</span></b>${esc(r.name)}<span> · ${esc(r.category || 'Uncategorized')}</span></div>`).join('');
   }
   function tab(name) { activeTab = name; document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===name)); $('preView').classList.toggle('active',name==='pre'); $('liveView').classList.toggle('active',name==='live'); }
   function applyHash() {
