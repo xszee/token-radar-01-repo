@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, cpSync, rmSync, statSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 type Protocol = {
   slug: string; name: string; category: string | null; chains: string[]; tvl_usd: number;
@@ -153,7 +153,7 @@ try {
   writeFileSync(join(out, 'board.json'), JSON.stringify({ rows }, null, 2) + '\n');
   const data = { as_of: snapshot.as_of, floor_usd: snapshot.floor_usd, calibration: calibration.map(({ category, multiplier, comparator_count, fell_back }) => ({ category, multiplier, comparator_count, fell_back })), rows, live_tokens: live };
   writeFileSync(join(out, 'data.js'), `globalThis.TOKEN_RADAR_DATA = ${JSON.stringify(data)};\n`);
-  const repo = process.cwd();
+  const repo = dirname(fileURLToPath(import.meta.url));
   for (const dir of ['dashboard', 'screenshots']) {
     const source = join(repo, dir);
     if (!existsSync(source)) fail(`Required source folder missing: ${source}`);
