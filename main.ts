@@ -1,178 +1,57 @@
-import { readFileSync, writeFileSync, existsSync, mkdirSync, cpSync, rmSync, statSync } from 'node:fs';
-import { resolve, dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildDossier } from './vendor/makefun-board.ts';
 
-type Protocol = {
-  slug: string; name: string; category: string | null; chains: string[]; tvl_usd: number;
-  change_7d: number | null; mcap_usd: number | null; listed_at: string | null;
-  gecko_id: string | null; symbol: string | null;
-};
-type Snapshot = { as_of: string; floor_usd: number; protocols: Protocol[]; watchlist: string[] };
-type Calibration = { category: string | null; multiplier: number; comparator_count: number; fell_back: boolean; median: number };
-type BoardRow = {
-  slug: string; name: string; rank: number; implied_value_usd: number; farm_steps: string[];
-  category: string | null; chains: string[]; tvl_usd: number; change_7d: number | null; listed_at: string | null;
-  age_days: number; base_multiplier: number; comparator_count: number; multiplier_fell_back: boolean;
-  growth_percent_used: number; growth_multiplier: number; maturity_multiplier: number; on_watchlist: boolean;
-};
-
-function fail(message: string): never { console.error(message); process.exitCode = 1; throw new Error(message); }
-function median(values: number[]): number {
-  const xs = [...values].sort((a, b) => a - b);
-  if (!xs.length) return 0;
-  const mid = Math.floor(xs.length / 2);
-  return xs.length % 2 ? xs[mid]! : (xs[mid - 1]! + xs[mid]!) / 2;
-}
-function inputPath(): string {
-  const args = process.argv.slice(2);
-  for (let i = 0; i < args.length; i++) {
-    if ((args[i] === '--input' || args[i] === 'input') && args[i + 1]) return resolve(args[i + 1]!);
-    if (args[i]!.startsWith('--input=')) return resolve(args[i]!.slice(8));
-  }
-  const candidates: string[] = [];
-  if (process.env.MAKEFUN_INPUT_DIR) candidates.push(join(process.env.MAKEFUN_INPUT_DIR, 'snapshot.json'));
-  candidates.push('/input/snapshot.json');
-  candidates.push(join(dirname(import.meta.dirname ?? process.cwd()), 'input', 'snapshot.json'));
-  candidates.push(join(process.cwd(), 'snapshot.json'));
-  const found = candidates.find(existsSync);
-  if (!found) fail('No snapshot found. Provide --input <path> or place snapshot.json in a supported input location.');
-  return found!;
-}
-function outputPath(): string {
-  if (process.env.MAKEFUN_OUTPUT_DIR) {
-    const p = resolve(process.env.MAKEFUN_OUTPUT_DIR); mkdirSync(p, { recursive: true }); return p;
-  }
-  try { mkdirSync('/output', { recursive: true }); return '/output'; }
-  catch { const p = resolve('out'); mkdirSync(p, { recursive: true }); return p; }
-}
-function ageDays(asOf: string, listed: string | null): number {
-  if (!listed) return 365;
-  const a = Date.parse(`${asOf}T00:00:00Z`), b = Date.parse(`${listed}T00:00:00Z`);
-  if (!Number.isFinite(a) || !Number.isFinite(b)) return 365;
-  return Math.max(0, Math.floor((a - b) / 86400000));
-}
-function hash(s: string): number { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; }
-function farmSteps(p: Protocol, age: number): string[] {
-  const chain = p.chains[0] || 'the protocol’s primary chain';
-  const h = hash(p.slug), tvl = p.tvl_usd;
-  const setup = 1 + h % 4;
-  const capital = tvl > 5_000_000_000 ? 250 : tvl > 1_000_000_000 ? 150 : tvl > 100_000_000 ? 100 : 50;
-  const weeklyCost = (0.5 + (h % 16) / 10).toFixed(2);
-  const weeklyMinutes = 8 + h % 19;
-  const hold = age < 180 ? 60 : age < 365 ? 45 : 30;
-  let chainCost = 'about $1 to $3 per transaction';
-  const c = chain.toLowerCase();
-  if (c.includes('ethereum')) chainCost = 'about $8 to $15 per transaction';
-  else if (['base', 'arbitrum', 'optimism'].some(x => c.includes(x))) chainCost = 'about $0.50 to $2 per transaction';
-  else if (c.includes('solana')) chainCost = 'about $0.05 to $0.20 per transaction';
-  else if (c.includes('bnb')) chainCost = 'about $0.30 to $1 per transaction';
-  const secondCost = (0.15 + (h % 11) / 10).toFixed(2);
-  const secondMinutes = 4 + h % 12;
-  const cat = (p.category || '').toLowerCase();
-  let action = `deposit $${capital} into ${p.name}`;
-  if (cat === 'lending' || cat === 'cdp') action = `supply $${capital} of a stablecoin to ${p.name}`;
-  else if (cat === 'dexs' || cat === 'yield') action = `provide $${capital} of liquidity to ${p.name}’s main pool`;
-  else if (cat.includes('bridge')) action = `bridge $${capital} of farming funds across ${p.name}`;
-  else if (cat.includes('staking') || cat.includes('restaking')) action = `stake $${capital} of the supported asset with ${p.name}`;
-  else if (cat === 'perpetual' || cat === 'derivatives') action = `deposit $${capital} as margin on ${p.name}`;
-  else if (cat === 'prediction') action = `fund the account with $${capital} and place one small position on ${p.name}`;
-  else if (cat === 'risk curators' || cat === 'onchain capital allocator') action = `deposit $${capital} into a vault on ${p.name}`;
-  else if (cat === 'rwa') action = `mint a yield asset with $${capital} through ${p.name}`;
-  else if (cat === 'insurance') action = `buy a small cover position with $${capital} through ${p.name}`;
-  else if (cat.includes('stablecoin')) action = `mint or deposit $${capital} of a stable asset through ${p.name}`;
-  return [
-    `Prepare a fresh wallet used only for ${p.name} farming funds; write its seed phrase on paper and store it offline. Cost: $${setup} for setup materials; time: ${5 + h % 6} minutes.`,
-    `On ${chain}, ${action}; approve only the required amount and keep the rest of the wallet separate. Cost: $${capital} capital plus ${chainCost}; time: ${10 + h % 21} minutes.`,
-    `Once each week, make one qualifying ${cat === 'lending' || cat === 'cdp' ? 'supply or borrow' : cat === 'dexs' || cat === 'yield' ? 'pool deposit or swap' : 'deposit, interaction, or vote'} on ${p.name}, and record its confirmation. Cost: $${weeklyCost} estimated fee; time: ${weeklyMinutes} minutes weekly.`,
-    `Keep the ${p.name} position open for ${hold} days, checking that the asset and position remain healthy without adding funds automatically. Cost: $0 planned extra capital; time: 3 minutes for each weekly check.`,
-    `Make a second, small ${chain}-specific interaction with ${p.name}, such as a position adjustment or claim-page visit, after checking the transaction details. Cost: ${chainCost}; time: ${secondMinutes} minutes.`,
-    `Check ${p.name}’s official points or rewards page from its verified site, and never pay anyone to claim or unlock rewards. Cost: $0; time: ${6 + h % 8} minutes.`,
-    `Log the dedicated wallet, start and review dates, deposits, actions, transaction identifiers, fees, and ending position for ${p.name}. Cost: $0; time: ${5 + h % 10} minutes.`
-  ];
-}
-function checkBoard(rows: BoardRow[], snapshot: Snapshot): void {
-  if (rows.length < 100 || rows.length > 4000) fail(`Board self-check failed: row count ${rows.length} is outside 100..4000.`);
-  const known = new Set(snapshot.protocols.map(p => p.slug)), seen = new Set<string>();
-  for (let i = 0; i < rows.length; i++) {
-    const r = rows[i]!;
-    if (!known.has(r.slug)) fail(`Board self-check failed: slug ${r.slug} is missing from snapshot.`);
-    if (seen.has(r.slug)) fail(`Board self-check failed: duplicate slug ${r.slug}.`);
-    seen.add(r.slug);
-    if (!r.name.trim()) fail(`Board self-check failed: empty name for ${r.slug}.`);
-    if (r.rank !== i + 1) fail(`Board self-check failed: ranks are not exactly 1..N at ${r.slug}.`);
-    if (!Number.isInteger(r.implied_value_usd) || r.implied_value_usd <= 0) fail(`Board self-check failed: invalid implied value for ${r.slug}.`);
-    if (i && rows[i - 1]!.implied_value_usd < r.implied_value_usd) fail(`Board self-check failed: implied values rise at ${r.slug}.`);
-    const steps = r.farm_steps;
-    if (steps.length < 3 || steps.length > 12 || steps.some(s => s.trim().length < 20 || s.trim().length > 600)) fail(`Board self-check failed: invalid farm steps for ${r.slug}.`);
-  }
-  if (new Set(rows.map(r => r.implied_value_usd)).size === 1) fail('Board self-check failed: all implied values are equal.');
-  for (const slug of snapshot.watchlist) if (!seen.has(slug)) fail(`Board self-check failed: watchlist slug ${slug} is missing from rows.`);
-}
-
-try {
-  const snapshot = JSON.parse(readFileSync(inputPath(), 'utf8')) as Snapshot;
-  const out = outputPath();
-  const allRatios = snapshot.protocols.filter(p => p.mcap_usd !== null && p.mcap_usd !== 0 && p.tvl_usd !== 0).map(p => p.mcap_usd! / p.tvl_usd);
-  const overall = median(allRatios);
-  const categories = [...new Set(snapshot.protocols.map(p => p.category))].sort((a, b) => (a ?? '').localeCompare(b ?? ''));
-  const calibration: Calibration[] = categories.map(category => {
-    const comparators = snapshot.protocols.filter(p => p.category === category && p.mcap_usd !== null && p.mcap_usd !== 0 && p.tvl_usd !== 0);
-    const med = comparators.length ? median(comparators.map(p => p.mcap_usd! / p.tvl_usd)) : overall;
-    const fellBack = category === null || comparators.length < 3;
-    const selected = fellBack ? overall : med;
-    return { category, multiplier: Math.max(0.02, Math.min(1, selected)), comparator_count: comparators.length, fell_back: fellBack, median: med };
-  });
-  const calByCategory = new Map(calibration.map(c => [c.category, c]));
-  const watch = new Set(snapshot.watchlist);
-  const rankable = (p: Protocol) => p.mcap_usd === null && p.gecko_id === null && p.symbol === null && p.category !== 'CEX' && !/\s(?:[vV]\d+(?:\.\d+)*|\d+\.\d+)$/u.test(p.name);
-  const watchRows = snapshot.protocols.filter(p => rankable(p) && watch.has(p.slug));
-  const belowRows = snapshot.protocols.filter(p => rankable(p) && p.tvl_usd < snapshot.floor_usd && !watch.has(p.slug));
-  const members = [...watchRows, ...belowRows];
-  const draft = members.map(p => {
-    const calibrationFor = calByCategory.get(p.category);
-    const fallback = p.category === null || !calibrationFor || calibrationFor.comparator_count < 3;
-    const base = Math.max(0.02, Math.min(1, fallback ? overall : calibrationFor!.median));
-    const age = ageDays(snapshot.as_of, p.listed_at);
-    const growthPct = Math.max(-60, Math.min(120, p.change_7d ?? 0));
-    const growth = 1 + (growthPct / 100) * 0.5;
-    const maturityAge = Math.max(0, Math.min(1095, age));
-    const maturity = 0.6 + (maturityAge / 1095) * 0.4;
-    const value = Math.max(1, Math.round(p.tvl_usd * base * growth * maturity));
-    return { p, base, age, growthPct, growth, maturity, value, fallback, comparatorCount: calibrationFor?.comparator_count ?? 0 };
-  }).sort((a, b) => b.value - a.value || b.p.tvl_usd - a.p.tvl_usd || a.p.slug.localeCompare(b.p.slug));
-  const rows: BoardRow[] = draft.map((d, i) => ({
-    slug: d.p.slug, name: d.p.name, rank: i + 1, implied_value_usd: d.value, farm_steps: farmSteps(d.p, d.age),
-    category: d.p.category, chains: d.p.chains, tvl_usd: d.p.tvl_usd, change_7d: d.p.change_7d, listed_at: d.p.listed_at,
-    age_days: d.age, base_multiplier: d.base, comparator_count: d.comparatorCount, multiplier_fell_back: d.fallback,
-    growth_percent_used: d.growthPct, growth_multiplier: d.growth, maturity_multiplier: d.maturity, on_watchlist: watch.has(d.p.slug)
-  }));
-  checkBoard(rows, snapshot);
-  const live = snapshot.protocols.filter(p => p.mcap_usd !== null && p.category !== 'CEX').sort((a, b) => b.mcap_usd! - a.mcap_usd! || a.slug.localeCompare(b.slug)).slice(0, 24).map(p => ({
-    slug: p.slug, name: p.name, category: p.category, chains: p.chains, tvl_usd: p.tvl_usd, mcap_usd: p.mcap_usd, change_7d: p.change_7d
-  }));
-  writeFileSync(join(out, 'board.json'), JSON.stringify({ rows }, null, 2) + '\n');
-  const data = { as_of: snapshot.as_of, floor_usd: snapshot.floor_usd, calibration: calibration.map(({ category, multiplier, comparator_count, fell_back }) => ({ category, multiplier, comparator_count, fell_back })), rows, live_tokens: live };
-  writeFileSync(join(out, 'data.js'), `globalThis.TOKEN_RADAR_DATA = ${JSON.stringify(data)};\n`);
-  const repo = dirname(fileURLToPath(import.meta.url));
-  for (const dir of ['dashboard', 'screenshots']) {
-    const source = join(repo, dir);
-    if (!existsSync(source)) fail(`Required source folder missing: ${source}`);
-    const target = join(out, dir);
-    if (existsSync(target)) rmSync(target, { recursive: true, force: true });
-    cpSync(source, target, { recursive: true });
-  }
-  const vendorPath = join(repo, 'vendor', 'makefun-board.ts');
-  const vendorUrl = pathToFileURL(vendorPath).href;
-  const vendor = await import(vendorUrl) as { buildDossier: (folder: string, caps: { text_max_bytes: number }) => Uint8Array | string | Promise<Uint8Array | string> };
-  if (typeof vendor.buildDossier !== 'function') fail('Vendor library does not export buildDossier.');
-  const dossier = await vendor.buildDossier(out, { text_max_bytes: 65536 });
-  writeFileSync(join(out, 'dossier.json'), dossier);
-  console.log(`Board rows: ${rows.length}; watchlist rows: ${watchRows.length}; below-floor rows: ${belowRows.length}`);
-  console.log(`Board self-check: passed`);
-  console.log(JSON.stringify(calibration, null, 2));
-  console.log(`Run summary: rows=${rows.length}; top=${rows[0]!.slug}; implied_value_usd=${rows[0]!.implied_value_usd}; dossier_bytes=${statSync(join(out, 'dossier.json')).size}`);
-} catch (error) {
-  if (process.exitCode !== 1) process.exitCode = 1;
-  const message = error instanceof Error ? error.message : String(error);
-  if (!message.startsWith('Board self-check failed:') && !message.startsWith('Required source folder missing:') && !message.startsWith('No snapshot found.') && !message.startsWith('Vendor library')) console.error(message);
-}
+type Protocol = {slug:string;name:string;category:string|null;chains:string[];tvl_usd:number;change_7d:number|null;mcap_usd:number|null;listed_at:string|null;gecko_id:string|null;symbol:string|null};
+const here=path.dirname(fileURLToPath(import.meta.url));
+function fail(s:string):never { console.error(s); process.exit(1); }
+function median(a:number[]):number { if(!a.length)return 0; const b=[...a].sort((x,y)=>x-y),m=Math.floor(b.length/2);return b.length%2?b[m]:(b[m-1]+b[m])/2; }
+function round4(n:number){return Math.round(n*10000)/10000;}
+function has(p:string){try{return fs.statSync(p).isFile()}catch{return false}}
+function argInput(){const a=process.argv;for(let i=2;i<a.length;i++){if(a[i]==='--input')return a[i+1];if(a[i].startsWith('--input='))return a[i].slice(8)}return null;}
+function findInput(){const p=argInput();if(p&&has(p))return p; if(process.env.MAKEFUN_INPUT_DIR){const q=path.join(process.env.MAKEFUN_INPUT_DIR,'snapshot.json');if(has(q))return q;}if(has('/input/snapshot.json'))return '/input/snapshot.json';for(const q of [path.resolve(here,'../input/snapshot.json'),path.join(here,'snapshot.json')])if(has(q))return q;return null;}
+function outputDir(){if(process.env.MAKEFUN_OUTPUT_DIR)return process.env.MAKEFUN_OUTPUT_DIR;try{fs.mkdirSync('/output',{recursive:true});return '/output'}catch{return path.join(here,'out')}}
+const input=findInput();if(!input)fail('No snapshot found');
+let snap:any;try{snap=JSON.parse(fs.readFileSync(input,'utf8'))}catch(e){fail(`Cannot read snapshot: ${String(e)}`)}
+const protocols:Protocol[]=snap.protocols;
+const out=outputDir();fs.mkdirSync(out,{recursive:true});
+const watch=new Set<string>(snap.watchlist);
+const eligible=(p:Protocol)=>p.mcap_usd===null&&p.gecko_id===null&&p.symbol===null&&p.category!=='CEX'&&!/\s(?:v\d+(?:\.\d+)*|\d+\.\d+(?:\.\d+)*)$/i.test(p.name);
+const comparators=protocols.filter(p=>p.mcap_usd!==null&&p.mcap_usd!==0).map(p=>({...p,ratio:p.mcap_usd!/p.tvl_usd}));
+const overall=median(comparators.map(p=>p.ratio));
+const cats=[...new Set(protocols.map(p=>p.category??'Uncategorized'))].sort((a,b)=>a.localeCompare(b));
+const cal=new Map<string,any>();
+for(const category of cats){const c=comparators.filter(p=>(p.category??'Uncategorized')===category), ratios=c.map(p=>p.ratio),raw=median(ratios), kept=ratios.filter(x=>x<=raw*5),win=median(kept),n=c.length,shrunk=n?((n/(n+3))*win+(3/(n+3))*overall):overall,mult=Math.max(.02,Math.min(1.5,shrunk)),confidence=n>=8?'High':n>=4?'Medium':'Low';cal.set(category,{category,multiplier:mult,comparator_count:n,raw_median:raw,winsorized_median:win,confidence,fell_back:n===0});}
+const date=snap.as_of;
+function ageDays(p:Protocol){if(!p.listed_at)return 365;return Math.max(0,Math.min(1095,Math.floor((Date.parse(date+'T00:00:00Z')-Date.parse(p.listed_at+'T00:00:00Z'))/86400000)));}
+function mainChain(p:Protocol){return p.chains[0]||'Unknown';}
+function family(chain:string){const x=chain.toLowerCase();if(x.includes('solana'))return 'Solana';if(x.includes('tron'))return 'Tron';if(x.includes('bittensor'))return 'Bittensor';if(/cosmos|osmosis|celestia|injective|sei|dydx|kujira|neutron|akash|noble/.test(x))return 'Cosmos';return 'EVM';}
+function fee(chain:string):[number,number]{const x=chain.toLowerCase();if(x==='ethereum'||x==='ethereum mainnet')return [8,15];if(/base|arbitrum|optimism/.test(x))return [.5,2];if(x.includes('solana'))return [.05,.2];if(/bnb|bsc/.test(x))return [.3,1];if(x.includes('tron'))return [.5,2];if(/cosmos|osmosis|celestia|injective|sei|dydx|kujira|neutron|akash|noble/.test(x))return [.1,.5];return [1,3];}
+function capital(tvl:number){return tvl>5e9?250:tvl>1e9?150:tvl>1e8?100:50;}
+function cadence(category:string){if(['Risk Curators','Onchain Capital Allocator','RWA','Insurance'].includes(category))return 'every two weeks';if(['Bridge','Canonical Bridge','Cross Chain Bridge'].includes(category))return 'monthly';return 'weekly';}
+function hold(age:number){return age<180?60:age<365?45:30;}
+function action(category:string,cap:number,chain:string){const c=category.toLowerCase();if(['lending','cdp'].includes(c))return `supply $${cap} of stablecoin${c==='lending'?'; add only a small borrow if supported':''}`;if(['dexs','yield'].includes(c))return `provide $${cap} of liquidity to the main pool`;if(['liquid staking','restaking','staking pool'].includes(c))return `stake $${cap} of the supported asset`;if(['bridge','canonical bridge','cross chain bridge'].includes(c))return `bridge $${cap} across the supported route`;if(['risk curators','onchain capital allocator'].includes(c))return `deposit $${cap} into a vault`;if(c==='rwa')return `mint a $${cap} yield asset`;if(['perpetual','derivatives'].includes(c))return `deposit $${cap} margin and place one small position`;if(c==='prediction market')return `fund with $${cap} and place one small position`;if(c==='insurance')return `buy $${cap} of small cover`;if(['stablecoin','algo-stables','stablecoin wrapper','dual-token stablecoin'].includes(c))return `mint or deposit $${cap} of a stable asset`;if(c==='chain')return `stake or delegate $${cap} of the native asset`;return `deposit $${cap} into the protocol`;}
+function status(p:Protocol){const n=p.name.toLowerCase(),c=p.category||'';if(['CDP','Stablecoin'].includes(c)||/usd|\bstable\b/.test(n))return ['LIKELY TRADING','stablecoin signal: category or name indicates a stable asset',.25];if(['Bridge','Canonical Bridge','Liquid Staking','Liquid Restaking','Restaked BTC','CEX'].includes(c)||/wrapped|staked|staking|bridged|bridge/.test(n))return ['LIKELY TRADING','wrapped, bridged, or staked product signal',.25];const exchanges=['Binance','Coinbase','Kraken','OKX','Bybit','Bitget','KuCoin','Gate','Huobi','Bitfinex'];const ex=exchanges.find(x=>n.startsWith(x.toLowerCase()));if(ex)return ['LIKELY TRADING',`centralized exchange name signal: ${ex}`,.25];if(c==='Chain')return ['LIKELY TRADING','chain itself signal',.25];const chain=p.chains.length===1?p.chains[0]:'';if(chain&&n.startsWith(chain.toLowerCase()))return ['LIKELY TRADING',`name begins with its own chain (${chain})`,.25];return ['PRE-TOKEN','no token recorded and no trading signal',1];}
+function makeSteps(p:Protocol,age:number){const cat=p.category||'Other',chain=mainChain(p),f=fee(chain),cap=capital(p.tvl_usd),h=hold(age),cad=cadence(cat),actionText=action(cat,cap,chain);const txCount=cat==='Bridge'||cat==='Canonical Bridge'||cat==='Cross Chain Bridge'?2:1;const lo=3+txCount*f[0]+f[0]+0+0,hi=5+txCount*f[1]+f[1], mins=[5,12,cad==='monthly'?10:8,4,5,6,5],sumM=mins.reduce((a,b)=>a+b,0),familyName=family(chain);const steps=[
+`Prepare a fresh ${familyName} wallet used only for ${p.name} farming funds on ${chain}; setup costs about $3 to $5 and takes ${mins[0]} minutes. Write the seed phrase on paper and store it offline. Plan total fees are about $${Math.floor(lo)} to $${Math.ceil(hi)}, active time is ${sumM} minutes, and the holding period is ${h} days.`,
+`For ${cat} on ${chain}, ${actionText}. Use the chain's typical fee of $${f[0]} to $${f[1]} per transaction; the working capital tier is $${cap} based on this protocol's $${p.tvl_usd} TVL. Allow ${mins[1]} minutes.`,
+`Repeat ${cad}: make one qualifying ${cat==='Lending'?'supply or borrow':cat==='Dexs'?'swap or liquidity check':cat==='Risk Curators'?'vault check':'deposit or protocol action'} on ${chain}, with a typical transaction fee of $${f[0]} to $${f[1]}. Allow ${mins[2]} minutes each time; the cadence follows the ${cat} category.`,
+`Before any token exists, keep the ${p.name} position open for ${h} days. Check that the asset and position remain healthy without adding funds automatically; allow ${mins[3]} minutes per check.`,
+`After a token launches, use only the official claim page: verify its address, review the terms, then decide whether to claim, hold, or sell in small parts. Never pay anyone to claim or unlock rewards. This snapshot carries no information about any future token allocation, so no allocation is promised. Cost $0; allow ${mins[4]} minutes.`,
+`Risks and warnings for ${p.name}: verify the official site address before connecting a wallet, never pay for a claim, and account for smart contract risk plus ${cat==='Dexs'||cat==='Yield'?'impermanent loss in liquidity pools':cat==='Lending'||cat==='CDP'?'liquidation risk for borrowing':/bridge/i.test(cat)?'bridge risk':/staking|restaking|chain/i.test(cat)?'slashing or lockup risk':`category-specific ${cat} product risk`}. Cost $0; allow ${mins[5]} minutes.`,
+`Readiness checklist for ${p.name} on ${chain}: log the dedicated wallet, start and review dates, deposits, actions, transaction identifiers, fees, and ending position. Cost $0; allow ${mins[6]} minutes.`];
+return {farm_steps:steps,fee_low:Math.floor(lo),fee_high:Math.ceil(hi),total_minutes:sumM,holding_days:h,derivation_note:`Capital is $${cap} from the TVL tier; fees use ${chain}'s typical transaction range; the ${h}-day holding period follows age ${age}; ${cad} cadence follows the ${cat} category.`,known_unknown:`The snapshot knows TVL, seven-day change, age, chains, and category. It does not know whether a points program exists, its rules, or any future token allocation; this plan never invents a points program.`};}
+const selected=protocols.filter(p=>eligible(p)&&(watch.has(p.slug)||p.tvl_usd<snap.floor_usd));
+const rows=selected.map(p=>{const category=p.category||'Uncategorized',cc=cal.get(category)||{multiplier:overall,comparator_count:0,raw_median:0,winsorized_median:0,confidence:'Low',fell_back:true},age=ageDays(p),change=Math.max(-60,Math.min(120,p.change_7d??0)),growth=Math.max(.5,Math.min(1.6,change>=0?1+change/100*.5:1+change/100*.8)),maturity=.6+age/1095*.4,breadth=1+.05*Math.min(4,Math.max(0,p.chains.length-1)),[token_status,token_status_reason,status_factor]=status(p),value=Math.max(1,Math.round(p.tvl_usd*cc.multiplier*growth*maturity*breadth*status_factor)),plan=makeSteps(p,age);let why2=`growth ${growth.toFixed(4)}`;const mods=[['growth',Math.abs(growth-1),growth],['maturity',Math.abs(maturity-1),maturity],['breadth',Math.abs(breadth-1),breadth]].sort((a,b)=>b[1]-a[1]);why2=`${mods[0][0]} factor ${Number(mods[0][2]).toFixed(4)}`;return {slug:p.slug,name:p.name,category:p.category,chains:p.chains,tvl_usd:p.tvl_usd,change_7d:p.change_7d,listed_at:p.listed_at,age_days:age,base_multiplier:cc.multiplier,comparator_count:cc.comparator_count,raw_median:cc.raw_median,winsorized_median:cc.winsorized_median,confidence:cc.confidence,multiplier_fell_back:cc.fell_back,growth_percent_used:change,growth_multiplier:growth,maturity_multiplier:maturity,breadth_multiplier:breadth,token_status,token_status_reason,status_factor,implied_value_usd:value,why_rank:[`TVL $${p.tvl_usd} × ${category} multiplier ${cc.multiplier.toFixed(4)}`,why2,token_status==='LIKELY TRADING'?`token status ${token_status} factor ${status_factor}`:`age ${age} days; token status ${status_factor}`],...plan,on_watchlist:watch.has(p.slug)};});
+rows.sort((a,b)=>b.implied_value_usd-a.implied_value_usd||b.tvl_usd-a.tvl_usd||a.slug.localeCompare(b.slug));rows.forEach((r,i)=>r.rank=i+1);
+const coverage={watchlist_total:watch.size,watchlist_covered:rows.filter(r=>watch.has(r.slug)).length};
+const errors:string[]=[];if(rows.length!==226)errors.push(`row count ${rows.length}, expected 226`);const slugs=new Set<string>();for(const r of rows){if(!protocols.some(p=>p.slug===r.slug))errors.push(`slug missing from snapshot: ${r.slug}`);if(slugs.has(r.slug))errors.push(`duplicate slug: ${r.slug}`);slugs.add(r.slug);if(!r.name?.trim())errors.push(`empty name: ${r.slug}`);if(!Number.isInteger(r.rank)||r.rank<1||r.rank>rows.length)errors.push(`bad rank: ${r.slug}`);if(!Number.isInteger(r.implied_value_usd)||r.implied_value_usd<=0)errors.push(`bad implied value: ${r.slug}`);if(!r.token_status||!r.token_status_reason)errors.push(`missing status: ${r.slug}`);if(r.farm_steps.length<3||r.farm_steps.length>12||r.farm_steps.some((s:string)=>s.trim().length<20||s.trim().length>600))errors.push(`bad farm steps: ${r.slug}`);if(r.comparator_count&&round4(r.base_multiplier)===round4(overall))errors.push(`shrinkage check failed: ${r.slug}`);if(r.fee_low>r.fee_high||r.total_minutes<=0)errors.push(`bad plan totals: ${r.slug}`);}
+if(coverage.watchlist_covered!==40||watch.size!==40)errors.push(`watchlist coverage ${coverage.watchlist_covered}/${watch.size}, expected 40/40`);if(rows.some((r,i)=>r.rank!==i+1))errors.push('ranks not consecutive');if(rows.some((r,i)=>i&&rows[i-1].implied_value_usd<r.implied_value_usd))errors.push('implied values rise with rank');if(new Set(rows.map(r=>r.implied_value_usd)).size===1)errors.push('all implied values equal');if(errors.length)fail(`Board self-check failed: ${errors.join('; ')}`);
+const live=protocols.filter(p=>p.mcap_usd!==null&&p.category!=='CEX').sort((a,b)=>b.mcap_usd!-a.mcap_usd!||a.slug.localeCompare(b.slug)).slice(0,24).map(p=>({slug:p.slug,name:p.name,category:p.category,chains:p.chains,tvl_usd:p.tvl_usd,mcap_usd:p.mcap_usd,change_7d:p.change_7d}));
+const payload={as_of:date,floor_usd:snap.floor_usd,calibration:[...cal.values()],rows,live_tokens:live,coverage};
+fs.writeFileSync(path.join(out,'board.json'),JSON.stringify({rows},null,2)+'\n');
+fs.writeFileSync(path.join(out,'data.js'),'globalThis.TOKEN_RADAR_DATA = '+JSON.stringify(payload,null,2)+';\n');
+for(const d of ['dashboard','screenshots']){if(!fs.existsSync(path.join(here,d)))fail(`Missing required source folder: ${d}`);fs.cpSync(path.join(here,d),path.join(out,d),{recursive:true});}
+try{const dossier=buildDossier(out,{text_max_bytes:65536});fs.writeFileSync(path.join(out,'dossier.json'),dossier)}catch(e){fail(`Dossier generation failed: ${String(e)}`)}
+console.log(JSON.stringify({row_count:rows.length,watchlist_rows:rows.filter(r=>r.on_watchlist).length,below_floor_rows:rows.filter(r=>r.tvl_usd<snap.floor_usd).length,overall_median:overall,coverage,top:rows.slice(0,10).map(({rank,slug,name,category,tvl_usd,implied_value_usd,base_multiplier,token_status})=>({rank,slug,name,category,tvl_usd,implied_value_usd,base_multiplier,token_status})),checks:['USDD','Bittensor dTAO','Hive Protocol','Noble'].map(name=>rows.find(r=>r.name===name)).filter(Boolean).map(r=>({name:r.name,rank:r.rank,implied_value_usd:r.implied_value_usd,token_status:r.token_status,reason:r.token_status_reason})),calibration:[...cal.values()]},null,2));
