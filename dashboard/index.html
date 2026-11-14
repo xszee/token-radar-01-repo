@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Token Radar</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="../data.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="Token Radar board"><span class="brand-mark">TR</span><span>Token Radar<small>Market signals · <span id="asOf"></span></small></span></a>
+    <div class="top-meta"><span class="live-dot"></span><span>Snapshot view</span><b id="rowCount">—</b></div>
+  </header>
+  <main>
+    <section class="intro">
+      <div><p class="eyebrow">PROTOCOL DISCOVERY</p><h1>Find the next token signal.</h1><p class="subhead">A ranked view of pre-token protocols, estimated value, and live market leaders.</p></div>
+      <div class="floor-card"><span>TVL floor</span><strong id="floorValue">—</strong><small>Board inclusion threshold</small></div>
+    </section>
+    <nav class="tabs" aria-label="Token views">
+      <button class="tab active" data-tab="pre">Pre-token <span id="preCount">—</span></button>
+      <button class="tab" data-tab="live">Live token <span id="liveCount">24</span></button>
+    </nav>
+    <section id="preView" class="view active">
+      <div class="toolbar">
+        <label class="search-wrap"><span>⌕</span><input id="search" type="search" placeholder="Search name or slug" autocomplete="off"></label>
+        <label class="select-wrap"><span>Category</span><select id="categoryFilter"><option value="">All categories</option></select></label>
+        <label class="select-wrap"><span>Chain</span><select id="chainFilter"><option value="">All chains</option></select></label>
+        <label class="watch-toggle"><input id="watchOnly" type="checkbox"><span class="toggle-ui"></span> Watchlist</label>
+      </div>
+      <div class="board-layout">
+        <section class="panel board-panel">
+          <div class="panel-heading"><div><p class="eyebrow">RANKED BOARD</p><h2>Pre-token protocols</h2></div><span class="result-count" id="shownCount">—</span></div>
+          <div class="table-wrap"><table><thead><tr>
+            <th><button data-sort="rank">Rank <i>↕</i></button></th><th><button data-sort="name">Protocol <i>↕</i></button></th><th><button data-sort="category">Category <i>↕</i></button></th><th><button data-sort="chains">Chain <i>↕</i></button></th><th class="numeric"><button data-sort="tvl_usd">TVL <i>↕</i></button></th><th class="numeric"><button data-sort="change_7d">7d change <i>↕</i></button></th><th class="numeric"><button data-sort="implied_value_usd">Implied value <i>↕</i></button></th>
+          </tr></thead><tbody id="boardRows"></tbody></table></div>
+          <div class="empty-state" id="emptyBoard" hidden>No protocols match these filters.</div>
+        </section>
+        <aside class="panel calibration-panel"><div class="panel-heading"><div><p class="eyebrow">SNAPSHOT MODEL</p><h2>Calibration</h2></div><span class="quiet-tag">Median market cap / TVL</span></div><div class="calibration-table-wrap"><table class="calibration-table"><thead><tr><th>Category</th><th>Base</th><th>Comp.</th><th>Mode</th></tr></thead><tbody id="calibrationRows"></tbody></table></div></aside>
+      </div>
+    </section>
+    <section id="liveView" class="view">
+      <section class="panel live-panel"><div class="panel-heading"><div><p class="eyebrow">MARKET LEADERS</p><h2>Live tokens</h2><p class="panel-note">Ranked by reported market cap; values shown are market data.</p></div><span class="result-count">24 assets</span></div><div class="table-wrap"><table><thead><tr><th>Rank</th><th>Protocol</th><th>Category</th><th>Chain</th><th class="numeric">TVL</th><th class="numeric">7d change</th><th class="numeric">Market cap</th></tr></thead><tbody id="liveRows"></tbody></table></div></section>
+    </section>
+    <section class="panel sandbox-panel"><div class="panel-heading sandbox-heading"><div><p class="eyebrow">WHAT-IF EXPLORER</p><h2>Model sandbox</h2><p class="panel-note">Adjust the assumptions and see how the board order responds.</p></div><span class="explore-tag">Exploration only</span></div>
+      <div class="sandbox-controls"><label>Flat base multiplier<input id="sandboxBase" type="number" min="0.02" max="1" step="0.01" value="0.5"></label><label>Growth weight<input id="growthWeight" type="number" min="0" max="2" step="0.05" value="0.5"></label><label>Maturity floor<input id="maturityFloor" type="number" min="0" max="1" step="0.05" value="0.6"></label></div>
+      <p class="sandbox-note">Sandbox values are exploration only and do not change the board.</p><div class="sandbox-results" id="sandboxResults"></div>
+    </section>
+    <footer><span>Token Radar</span><span>Deterministic snapshot model · <span id="footerDate"></span></span></footer>
+  </main>
+  <div class="modal-backdrop" id="detailBackdrop" hidden><section class="detail-panel" role="dialog" aria-modal="true" aria-labelledby="detailName"><button class="close-detail" id="closeDetail" aria-label="Close detail">×</button><div id="detailContent"></div></section></div>
+</body>
+</html>
