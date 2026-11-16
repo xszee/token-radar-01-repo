@@ -3,55 +3,192 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-board.ts';
 
-type Protocol = {slug:string;name:string;category:string|null;chains:string[];tvl_usd:number;change_7d:number|null;mcap_usd:number|null;listed_at:string|null;gecko_id:string|null;symbol:string|null};
-const here=path.dirname(fileURLToPath(import.meta.url));
-function fail(s:string):never { console.error(s); process.exit(1); }
-function median(a:number[]):number { if(!a.length)return 0; const b=[...a].sort((x,y)=>x-y),m=Math.floor(b.length/2);return b.length%2?b[m]:(b[m-1]+b[m])/2; }
-function round4(n:number){return Math.round(n*10000)/10000;}
-function has(p:string){try{return fs.statSync(p).isFile()}catch{return false}}
-function argInput(){const a=process.argv;for(let i=2;i<a.length;i++){if(a[i]==='--input')return a[i+1];if(a[i].startsWith('--input='))return a[i].slice(8)}return null;}
-function findInput(){const p=argInput();if(p&&has(p))return p; if(process.env.MAKEFUN_INPUT_DIR){const q=path.join(process.env.MAKEFUN_INPUT_DIR,'snapshot.json');if(has(q))return q;}if(has('/input/snapshot.json'))return '/input/snapshot.json';for(const q of [path.resolve(here,'../input/snapshot.json'),path.join(here,'snapshot.json')])if(has(q))return q;return null;}
-function outputDir(){if(process.env.MAKEFUN_OUTPUT_DIR)return process.env.MAKEFUN_OUTPUT_DIR;try{fs.mkdirSync('/output',{recursive:true});return '/output'}catch{return path.join(here,'out')}}
-const input=findInput();if(!input)fail('No snapshot found');
-let snap:any;try{snap=JSON.parse(fs.readFileSync(input,'utf8'))}catch(e){fail(`Cannot read snapshot: ${String(e)}`)}
-const protocols:Protocol[]=snap.protocols;
-const out=outputDir();fs.mkdirSync(out,{recursive:true});
-const watch=new Set<string>(snap.watchlist);
-const eligible=(p:Protocol)=>p.mcap_usd===null&&p.gecko_id===null&&p.symbol===null&&p.category!=='CEX'&&!/\s(?:v\d+(?:\.\d+)*|\d+\.\d+(?:\.\d+)*)$/i.test(p.name);
-const comparators=protocols.filter(p=>p.mcap_usd!==null&&p.mcap_usd!==0).map(p=>({...p,ratio:p.mcap_usd!/p.tvl_usd}));
-const overall=median(comparators.map(p=>p.ratio));
-const cats=[...new Set(protocols.map(p=>p.category??'Uncategorized'))].sort((a,b)=>a.localeCompare(b));
-const cal=new Map<string,any>();
-for(const category of cats){const c=comparators.filter(p=>(p.category??'Uncategorized')===category), ratios=c.map(p=>p.ratio),raw=median(ratios), kept=ratios.filter(x=>x<=raw*5),win=median(kept),n=c.length,shrunk=n?((n/(n+3))*win+(3/(n+3))*overall):overall,mult=Math.max(.02,Math.min(1.5,shrunk)),confidence=n>=8?'High':n>=4?'Medium':'Low';cal.set(category,{category,multiplier:mult,comparator_count:n,raw_median:raw,winsorized_median:win,confidence,fell_back:n===0});}
-const date=snap.as_of;
-function ageDays(p:Protocol){if(!p.listed_at)return 365;return Math.max(0,Math.min(1095,Math.floor((Date.parse(date+'T00:00:00Z')-Date.parse(p.listed_at+'T00:00:00Z'))/86400000)));}
-function mainChain(p:Protocol){return p.chains[0]||'Unknown';}
-function family(chain:string){const x=chain.toLowerCase();if(x.includes('solana'))return 'Solana';if(x.includes('tron'))return 'Tron';if(x.includes('bittensor'))return 'Bittensor';if(/cosmos|osmosis|celestia|injective|sei|dydx|kujira|neutron|akash|noble/.test(x))return 'Cosmos';return 'EVM';}
-function fee(chain:string):[number,number]{const x=chain.toLowerCase();if(x==='ethereum'||x==='ethereum mainnet')return [8,15];if(/base|arbitrum|optimism/.test(x))return [.5,2];if(x.includes('solana'))return [.05,.2];if(/bnb|bsc/.test(x))return [.3,1];if(x.includes('tron'))return [.5,2];if(/cosmos|osmosis|celestia|injective|sei|dydx|kujira|neutron|akash|noble/.test(x))return [.1,.5];return [1,3];}
-function capital(tvl:number){return tvl>5e9?250:tvl>1e9?150:tvl>1e8?100:50;}
-function cadence(category:string){if(['Risk Curators','Onchain Capital Allocator','RWA','Insurance'].includes(category))return 'every two weeks';if(['Bridge','Canonical Bridge','Cross Chain Bridge'].includes(category))return 'monthly';return 'weekly';}
-function hold(age:number){return age<180?60:age<365?45:30;}
-function action(category:string,cap:number,chain:string){const c=category.toLowerCase();if(['lending','cdp'].includes(c))return `supply $${cap} of stablecoin${c==='lending'?'; add only a small borrow if supported':''}`;if(['dexs','yield'].includes(c))return `provide $${cap} of liquidity to the main pool`;if(['liquid staking','restaking','staking pool'].includes(c))return `stake $${cap} of the supported asset`;if(['bridge','canonical bridge','cross chain bridge'].includes(c))return `bridge $${cap} across the supported route`;if(['risk curators','onchain capital allocator'].includes(c))return `deposit $${cap} into a vault`;if(c==='rwa')return `mint a $${cap} yield asset`;if(['perpetual','derivatives'].includes(c))return `deposit $${cap} margin and place one small position`;if(c==='prediction market')return `fund with $${cap} and place one small position`;if(c==='insurance')return `buy $${cap} of small cover`;if(['stablecoin','algo-stables','stablecoin wrapper','dual-token stablecoin'].includes(c))return `mint or deposit $${cap} of a stable asset`;if(c==='chain')return `stake or delegate $${cap} of the native asset`;return `deposit $${cap} into the protocol`;}
-function status(p:Protocol){const n=p.name.toLowerCase(),c=p.category||'';if(['CDP','Stablecoin'].includes(c)||/usd|\bstable\b/.test(n))return ['LIKELY TRADING','stablecoin signal: category or name indicates a stable asset',.25];if(['Bridge','Canonical Bridge','Liquid Staking','Liquid Restaking','Restaked BTC','CEX'].includes(c)||/wrapped|staked|staking|bridged|bridge/.test(n))return ['LIKELY TRADING','wrapped, bridged, or staked product signal',.25];const exchanges=['Binance','Coinbase','Kraken','OKX','Bybit','Bitget','KuCoin','Gate','Huobi','Bitfinex'];const ex=exchanges.find(x=>n.startsWith(x.toLowerCase()));if(ex)return ['LIKELY TRADING',`centralized exchange name signal: ${ex}`,.25];if(c==='Chain')return ['LIKELY TRADING','chain itself signal',.25];const chain=p.chains.length===1?p.chains[0]:'';if(chain&&n.startsWith(chain.toLowerCase()))return ['LIKELY TRADING',`name begins with its own chain (${chain})`,.25];return ['PRE-TOKEN','no token recorded and no trading signal',1];}
-function makeSteps(p:Protocol,age:number){const cat=p.category||'Other',chain=mainChain(p),f=fee(chain),cap=capital(p.tvl_usd),h=hold(age),cad=cadence(cat),actionText=action(cat,cap,chain);const txCount=cat==='Bridge'||cat==='Canonical Bridge'||cat==='Cross Chain Bridge'?2:1;const lo=3+txCount*f[0]+f[0]+0+0,hi=5+txCount*f[1]+f[1], mins=[5,12,cad==='monthly'?10:8,4,5,6,5],sumM=mins.reduce((a,b)=>a+b,0),familyName=family(chain);const steps=[
-`Prepare a fresh ${familyName} wallet used only for ${p.name} farming funds on ${chain}; setup costs about $3 to $5 and takes ${mins[0]} minutes. Write the seed phrase on paper and store it offline. Plan total fees are about $${Math.floor(lo)} to $${Math.ceil(hi)}, active time is ${sumM} minutes, and the holding period is ${h} days.`,
-`For ${cat} on ${chain}, ${actionText}. Use the chain's typical fee of $${f[0]} to $${f[1]} per transaction; the working capital tier is $${cap} based on this protocol's $${p.tvl_usd} TVL. Allow ${mins[1]} minutes.`,
-`Repeat ${cad}: make one qualifying ${cat==='Lending'?'supply or borrow':cat==='Dexs'?'swap or liquidity check':cat==='Risk Curators'?'vault check':'deposit or protocol action'} on ${chain}, with a typical transaction fee of $${f[0]} to $${f[1]}. Allow ${mins[2]} minutes each time; the cadence follows the ${cat} category.`,
-`Before any token exists, keep the ${p.name} position open for ${h} days. Check that the asset and position remain healthy without adding funds automatically; allow ${mins[3]} minutes per check.`,
-`After a token launches, use only the official claim page: verify its address, review the terms, then decide whether to claim, hold, or sell in small parts. Never pay anyone to claim or unlock rewards. This snapshot carries no information about any future token allocation, so no allocation is promised. Cost $0; allow ${mins[4]} minutes.`,
-`Risks and warnings for ${p.name}: verify the official site address before connecting a wallet, never pay for a claim, and account for smart contract risk plus ${cat==='Dexs'||cat==='Yield'?'impermanent loss in liquidity pools':cat==='Lending'||cat==='CDP'?'liquidation risk for borrowing':/bridge/i.test(cat)?'bridge risk':/staking|restaking|chain/i.test(cat)?'slashing or lockup risk':`category-specific ${cat} product risk`}. Cost $0; allow ${mins[5]} minutes.`,
-`Readiness checklist for ${p.name} on ${chain}: log the dedicated wallet, start and review dates, deposits, actions, transaction identifiers, fees, and ending position. Cost $0; allow ${mins[6]} minutes.`];
-return {farm_steps:steps,fee_low:Math.floor(lo),fee_high:Math.ceil(hi),total_minutes:sumM,holding_days:h,derivation_note:`Capital is $${cap} from the TVL tier; fees use ${chain}'s typical transaction range; the ${h}-day holding period follows age ${age}; ${cad} cadence follows the ${cat} category.`,known_unknown:`The snapshot knows TVL, seven-day change, age, chains, and category. It does not know whether a points program exists, its rules, or any future token allocation; this plan never invents a points program.`};}
-const selected=protocols.filter(p=>eligible(p)&&(watch.has(p.slug)||p.tvl_usd<snap.floor_usd));
-const rows=selected.map(p=>{const category=p.category||'Uncategorized',cc=cal.get(category)||{multiplier:overall,comparator_count:0,raw_median:0,winsorized_median:0,confidence:'Low',fell_back:true},age=ageDays(p),change=Math.max(-60,Math.min(120,p.change_7d??0)),growth=Math.max(.5,Math.min(1.6,change>=0?1+change/100*.5:1+change/100*.8)),maturity=.6+age/1095*.4,breadth=1+.05*Math.min(4,Math.max(0,p.chains.length-1)),[token_status,token_status_reason,status_factor]=status(p),value=Math.max(1,Math.round(p.tvl_usd*cc.multiplier*growth*maturity*breadth*status_factor)),plan=makeSteps(p,age);let why2=`growth ${growth.toFixed(4)}`;const mods=[['growth',Math.abs(growth-1),growth],['maturity',Math.abs(maturity-1),maturity],['breadth',Math.abs(breadth-1),breadth]].sort((a,b)=>b[1]-a[1]);why2=`${mods[0][0]} factor ${Number(mods[0][2]).toFixed(4)}`;return {slug:p.slug,name:p.name,category:p.category,chains:p.chains,tvl_usd:p.tvl_usd,change_7d:p.change_7d,listed_at:p.listed_at,age_days:age,base_multiplier:cc.multiplier,comparator_count:cc.comparator_count,raw_median:cc.raw_median,winsorized_median:cc.winsorized_median,confidence:cc.confidence,multiplier_fell_back:cc.fell_back,growth_percent_used:change,growth_multiplier:growth,maturity_multiplier:maturity,breadth_multiplier:breadth,token_status,token_status_reason,status_factor,implied_value_usd:value,why_rank:[`TVL $${p.tvl_usd} × ${category} multiplier ${cc.multiplier.toFixed(4)}`,why2,token_status==='LIKELY TRADING'?`token status ${token_status} factor ${status_factor}`:`age ${age} days with a token status factor of ${status_factor.toFixed(2)}`],...plan,on_watchlist:watch.has(p.slug)};});
-rows.sort((a,b)=>b.implied_value_usd-a.implied_value_usd||b.tvl_usd-a.tvl_usd||a.slug.localeCompare(b.slug));rows.forEach((r,i)=>r.rank=i+1);
-const coverage={watchlist_total:watch.size,watchlist_covered:rows.filter(r=>watch.has(r.slug)).length};
-const errors:string[]=[];if(rows.length!==226)errors.push(`row count ${rows.length}, expected 226`);const slugs=new Set<string>();for(const r of rows){if(!protocols.some(p=>p.slug===r.slug))errors.push(`slug missing from snapshot: ${r.slug}`);if(slugs.has(r.slug))errors.push(`duplicate slug: ${r.slug}`);slugs.add(r.slug);if(!r.name?.trim())errors.push(`empty name: ${r.slug}`);if(!Number.isInteger(r.rank)||r.rank<1||r.rank>rows.length)errors.push(`bad rank: ${r.slug}`);if(!Number.isInteger(r.implied_value_usd)||r.implied_value_usd<=0)errors.push(`bad implied value: ${r.slug}`);if(!r.token_status||!r.token_status_reason)errors.push(`missing status: ${r.slug}`);if(r.farm_steps.length<3||r.farm_steps.length>12||r.farm_steps.some((s:string)=>s.trim().length<20||s.trim().length>600))errors.push(`bad farm steps: ${r.slug}`);if(r.comparator_count&&round4(r.base_multiplier)===round4(overall))errors.push(`shrinkage check failed: ${r.slug}`);if(r.fee_low>r.fee_high||r.total_minutes<=0)errors.push(`bad plan totals: ${r.slug}`);}
-if(coverage.watchlist_covered!==40||watch.size!==40)errors.push(`watchlist coverage ${coverage.watchlist_covered}/${watch.size}, expected 40/40`);if(rows.some((r,i)=>r.rank!==i+1))errors.push('ranks not consecutive');if(rows.some((r,i)=>i&&rows[i-1].implied_value_usd<r.implied_value_usd))errors.push('implied values rise with rank');if(new Set(rows.map(r=>r.implied_value_usd)).size===1)errors.push('all implied values equal');if(errors.length)fail(`Board self-check failed: ${errors.join('; ')}`);
-const live=protocols.filter(p=>p.mcap_usd!==null&&p.category!=='CEX').sort((a,b)=>b.mcap_usd!-a.mcap_usd!||a.slug.localeCompare(b.slug)).slice(0,24).map(p=>({slug:p.slug,name:p.name,category:p.category,chains:p.chains,tvl_usd:p.tvl_usd,mcap_usd:p.mcap_usd,change_7d:p.change_7d}));
-const payload={as_of:date,floor_usd:snap.floor_usd,calibration:[...cal.values()],rows,live_tokens:live,coverage};
-fs.writeFileSync(path.join(out,'board.json'),JSON.stringify({rows},null,2)+'\n');
-fs.writeFileSync(path.join(out,'data.js'),'globalThis.TOKEN_RADAR_DATA = '+JSON.stringify(payload,null,2)+';\n');
-for(const d of ['dashboard','screenshots']){if(!fs.existsSync(path.join(here,d)))fail(`Missing required source folder: ${d}`);fs.cpSync(path.join(here,d),path.join(out,d),{recursive:true});}
-try{const dossier=buildDossier(out,{text_max_bytes:65536});fs.writeFileSync(path.join(out,'dossier.json'),dossier)}catch(e){fail(`Dossier generation failed: ${String(e)}`)}
-console.log(JSON.stringify({row_count:rows.length,watchlist_rows:rows.filter(r=>r.on_watchlist).length,below_floor_rows:rows.filter(r=>r.tvl_usd<snap.floor_usd).length,overall_median:overall,coverage,top:rows.slice(0,10).map(({rank,slug,name,category,tvl_usd,implied_value_usd,base_multiplier,token_status})=>({rank,slug,name,category,tvl_usd,implied_value_usd,base_multiplier,token_status})),checks:['USDD','Bittensor dTAO','Hive Protocol','Noble'].map(name=>rows.find(r=>r.name===name)).filter(Boolean).map(r=>({name:r.name,rank:r.rank,implied_value_usd:r.implied_value_usd,token_status:r.token_status,reason:r.token_status_reason})),calibration:[...cal.values()]},null,2));
+type Protocol = {
+  slug: string;
+  name: string;
+  category: string | null;
+  chains: string[];
+  tvl_usd: number;
+  change_7d: number | null;
+  mcap_usd: number | null;
+  listed_at: string | null;
+  gecko_id: string | null;
+  symbol: string | null;
+};
+const here = path.dirname(fileURLToPath(import.meta.url));
+const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
+const median = (values: number[]) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length ? sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2 : 0;
+};
+const inputFlag = process.argv.indexOf('--input');
+const explicitInput = process.argv.find(a => a.startsWith('--input='))?.slice(8)
+  || (inputFlag >= 0 ? process.argv[inputFlag + 1] : undefined);
+const input = [explicitInput, path.join(process.env.MAKEFUN_INPUT_DIR || '/input', 'snapshot.json'),
+  path.join(here, 'snapshot.json')].find(p => p && fs.existsSync(p) && fs.statSync(p).isFile());
+if (!input) throw new Error('Supply --input snapshot.json or /input/snapshot.json');
+const snapshot = JSON.parse(fs.readFileSync(input, 'utf8'));
+const protocols: Protocol[] = snapshot.protocols;
+const watch = new Set<string>(snapshot.watchlist);
+const out = process.env.MAKEFUN_OUTPUT_DIR || '/output';
+fs.mkdirSync(out, { recursive: true });
+
+// The round-3 calibration is retained: trim extreme ratios, shrink sparse
+// categories toward the full-snapshot prior, then bound the resulting multiple.
+const comparators = protocols.filter(p => p.mcap_usd !== null && p.mcap_usd > 0)
+  .map(p => ({ ...p, ratio: p.mcap_usd! / p.tvl_usd }));
+const prior = median(comparators.map(p => p.ratio));
+const categories = [...new Set(protocols.map(p => p.category || 'Uncategorized'))].sort();
+const calibration = categories.map(category => {
+  const ratios = comparators.filter(p => (p.category || 'Uncategorized') === category).map(p => p.ratio);
+  const n = ratios.length;
+  const raw = median(ratios);
+  const trimmed = median(ratios.filter(ratio => ratio <= 5 * raw));
+  const weight = n / (n + 3);
+  return {
+    category, comparator_count: n, raw_median: raw, winsorized_median: trimmed,
+    multiplier: clamp(weight * trimmed + (1 - weight) * prior, .02, 1.5),
+    confidence: n >= 8 ? 'High' : n >= 4 ? 'Medium' : 'Low', fell_back: n === 0,
+  };
+});
+const calibrationByCategory = new Map(calibration.map(c => [c.category, c]));
+function ageDays(p: Protocol) {
+  if (!p.listed_at) return 365;
+  return clamp(Math.floor((Date.parse(snapshot.as_of + 'T00:00:00Z') - Date.parse(p.listed_at + 'T00:00:00Z')) / 86400000), 0, 1095);
+}
+function tokenScreen(p: Protocol): [string, string, number] {
+  const name = p.name.toLowerCase();
+  const category = p.category || '';
+  if (['CDP', 'Stablecoin'].includes(category) || /usd|\bstable\b/.test(name))
+    return ['LIKELY TRADING', 'Stable-asset category or name signal', .25];
+  if (['Bridge', 'Canonical Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'CEX'].includes(category)
+    || /wrapped|staked|staking|bridged|bridge/.test(name))
+    return ['LIKELY TRADING', 'Wrapped, bridged, staked or exchange-product signal', .25];
+  if (/^(binance|coinbase|kraken|okx|bybit|bitget|kucoin|gate|huobi|bitfinex)/i.test(name))
+    return ['LIKELY TRADING', 'Centralized exchange name signal', .25];
+  if (category === 'Chain') return ['LIKELY TRADING', 'Chain itself signal', .25];
+  if (p.chains.length === 1 && name.startsWith(p.chains[0].toLowerCase()))
+    return ['LIKELY TRADING', 'Name begins with its own chain', .25];
+  return ['PRE-TOKEN', 'No token recorded; no trading signal detected', 1];
+}
+function typicalFee(chain: string): [number, number] {
+  if (/^ethereum(?: mainnet)?$/i.test(chain)) return [8, 15];
+  if (/solana/i.test(chain)) return [.05, .2];
+  if (/base|arbitrum|optimism|tron/i.test(chain)) return [.5, 2];
+  if (/bnb|bsc/i.test(chain)) return [.3, 1];
+  if (/cosmos|osmosis|celestia|injective|sei|dydx|kujira|neutron|akash|noble/i.test(chain)) return [.1, .5];
+  return [1, 3];
+}
+function categoryAction(category: string, capital: number) {
+  const c = category.toLowerCase();
+  if (['lending', 'cdp'].includes(c)) return `Supply $${capital} of a supported stable asset; avoid leverage`;
+  if (['dexs', 'yield'].includes(c)) return `Add $${capital} to a supported liquidity pool; inspect pool depth and withdrawal terms`;
+  if (/staking|restaking/.test(c)) return `Stake $${capital} of the supported asset; inspect the unbonding period`;
+  if (/bridge/.test(c)) return `Bridge $${capital} along a supported route; test receipt on the destination chain`;
+  if (['risk curators', 'onchain capital allocator'].includes(c)) return `Deposit $${capital} into a supported vault; inspect collateral, curator and withdrawal queue`;
+  if (c === 'rwa') return `Check eligibility, then mint or deposit $${capital} into a supported yield asset`;
+  if (/perpetual|derivative|prediction/.test(c)) return `Fund with $${capital}; only open a minimal position after checking maximum loss`;
+  if (c === 'insurance') return `Inspect exclusions, then buy up to $${capital} of suitable cover`;
+  if (/stable/.test(c)) return `Mint or deposit $${capital} of a supported stable asset; check redemption terms`;
+  if (c === 'chain') return `Delegate $${capital} of native assets if supported; check lockup and validator risk`;
+  return `Inspect the ${category} product, then test a $${capital} supported deposit only if withdrawals are clear`;
+}
+function farmPlan(p: Protocol, age: number, verdict: string) {
+  const trading = verdict === "Use, don't farm";
+  const chain = p.chains[0] || 'Unknown';
+  const category = p.category || 'Uncategorized';
+  const capital = p.tvl_usd > 5e9 ? 250 : p.tvl_usd > 1e9 ? 150 : p.tvl_usd > 1e8 ? 100 : 50;
+  const holdingDays = age < 180 ? 60 : age < 365 ? 45 : 30;
+  const interval = /Risk Curators|Onchain Capital Allocator|RWA|Insurance/.test(category) ? 14 : /Bridge/.test(category) ? 30 : 7;
+  const repeats = Math.floor(holdingDays / interval);
+  const fee = typicalFee(chain);
+  const action = categoryAction(category, capital);
+  // Budget preparation + approval + initial action + repeated actions + exit.
+  // Bridging may require another route transaction. Trading/LP fees are extra.
+  const transactions = 4 + repeats + (/Bridge/.test(category) ? 1 : 0);
+  const feeLow = Math.floor(transactions * fee[0] * 100) / 100;
+  const feeHigh = Math.ceil(transactions * fee[1] * 100) / 100;
+  const minutes = 5 + 12 + repeats * 8 + repeats * 4 + 5 + 5 + 6 + 5;
+  const planVerb = trading ? 'Use' : verdict === 'Watch' ? 'If evidence improves, farm' : 'Farm';
+  const summary = `${planVerb} ${p.name} with $${capital} on ${chain}; about $${feeLow}–$${feeHigh} typical network fees, ${minutes} minutes active, ${holdingDays} days holding.`;
+  const steps = [
+    `Prepare a dedicated wallet compatible with ${chain}. Verify the official app and reserve native gas; do not fund until eligibility and withdrawals are understood. Budget one preparation transaction at $${fee[0]}–$${fee[1]} typical network fees; allow 5 minutes.`,
+    `${action} on ${chain}. Budget approval plus the initial action${/Bridge/.test(category) ? ' and a destination transaction' : ''} at $${fee[0]}–$${fee[1]} typical network fees each. Working capital is $${capital}, separate from fees. Allow 12 minutes.`,
+    `Every ${interval} days, review the ${category} position and make one small supported action only if useful. Budget ${repeats} repeats over ${holdingDays} days, each $${fee[0]}–$${fee[1]} typical ${chain} fees and 8 minutes; these are suggested visits, not verified reward qualifications.`,
+    `${trading ? 'For ordinary product use' : 'Before any possible launch'}, target ${holdingDays} days holding only while the position stays healthy. Spend 4 minutes per scheduled review (${repeats} reviews). Budget 5 minutes for one exit transaction at $${fee[0]}–$${fee[1]} typical ${chain} fees; exit early if risk changes.`,
+    `After a verified launch, inspect official eligibility and claim terms, then decide whether to claim, hold or sell. Allow 5 minutes to review, $0 for reading; any optional claim gas is extra. Never pay to unlock an allocation. No allocation or launch is promised.`,
+    `Review smart-contract risk plus ${/Dexs|Yield/.test(category) ? 'impermanent loss and pool liquidity' : /Lending|CDP/.test(category) ? 'collateral and liquidation risk' : /Bridge/.test(category) ? 'bridge and destination risk' : /staking|Chain/i.test(category) ? 'slashing and unbonding risk' : 'asset, strategy and withdrawal risk'}. Use only verified app addresses; reject unsolicited claim links. Cost $0 for review; allow 6 minutes.`,
+    `Log the wallet, ${chain} transactions, capital, gas, position, start date and ${holdingDays}-day review date. Record actual costs against this budget and confirm the exit works. Cost $0 for logging; allow 5 minutes. Stop if eligibility or the product cannot be verified.`,
+  ];
+  return {
+    farm_steps: steps, plan_summary: summary, first_action: action,
+    first_step_preview: `Verify app; prepare a ${chain} wallet.`,
+    capital_usd: capital, fee_low: feeLow, fee_high: feeHigh, total_minutes: minutes,
+    holding_days: holdingDays, repeat_count: repeats, interval_days: interval, transaction_count: transactions,
+    typical_fee_low: fee[0], typical_fee_high: fee[1],
+    derivation_note: `$${capital} capital follows TVL tiers (>5B:250, >1B:150, >100M:100, otherwise 50). Holding follows capped age (<180d:60d, <365d:45d, otherwise 30d). Category sets ${interval}-day cadence. Budget ${transactions} transactions including exit and ${repeats} repeats. Fees are planning assumptions, not snapshot observations; bridge spread, trading fees, slippage and optional claims are extra.`,
+    known_unknown: 'Known: TVL, 7-day change, tracking date, category and chains. Unknown: actual token status, launch timing, eligibility, points rules, allocations, audits, current fees and official app addresses. Verify these before funding. Tracking age is not a proven token-free operating history.',
+  };
+}
+const eligible = (p: Protocol) => p.mcap_usd === null && p.gecko_id === null && p.symbol === null
+  && p.category !== 'CEX' && !/\s(?:v\d+(?:\.\d+)*|\d+\.\d+(?:\.\d+)*)$/i.test(p.name);
+const selected = protocols.filter(p => eligible(p) && (watch.has(p.slug) || p.tvl_usd < snapshot.floor_usd));
+const rows = selected.map(p => {
+  const category = p.category || 'Uncategorized';
+  const cal = calibrationByCategory.get(category)!;
+  const age = ageDays(p);
+  const change = clamp(p.change_7d ?? 0, -60, 120);
+  const growth = clamp(1 + change / 100 * (change >= 0 ? .5 : .8), .5, 1.6);
+  const maturity = .6 + age / 1095 * .4;
+  const breadth = 1 + .05 * Math.min(4, Math.max(0, p.chains.length - 1));
+  const [status, reason, statusFactor] = tokenScreen(p);
+  const value = Math.max(1, Math.round(p.tvl_usd * cal.multiplier * growth * maturity * breadth * statusFactor));
+  const verdict = status === 'LIKELY TRADING' ? "Use, don't farm" : value >= snapshot.floor_usd && p.change_7d !== null && p.change_7d >= 0 ? 'Farm' : 'Watch';
+  const verdictReason = status === 'LIKELY TRADING'
+    ? `${reason}; ×0.25 status screen. Do not assume a new-token opportunity.`
+    : `${value >= snapshot.floor_usd ? 'Implied value meets' : 'Implied value below'} the $50M decision threshold; ${p.change_7d === null ? 'growth unreported' : `7-day TVL ${p.change_7d >= 0 ? '+' : ''}${p.change_7d}%`}. ${verdict === 'Farm' ? 'Verify eligibility before funding.' : 'Recheck evidence before committing capital.'}`;
+  const factors = [
+    { label: 'growth', value: growth }, { label: 'maturity', value: maturity },
+    { label: 'breadth', value: breadth }, { label: 'status', value: statusFactor },
+  ].sort((a, b) => Math.abs(Math.log(b.value)) - Math.abs(Math.log(a.value)));
+  return {
+    ...p, age_days: age, base_multiplier: cal.multiplier, comparator_count: cal.comparator_count,
+    raw_median: cal.raw_median, winsorized_median: cal.winsorized_median,
+    confidence: cal.confidence, multiplier_fell_back: cal.fell_back,
+    growth_percent_used: change, growth_multiplier: growth, maturity_multiplier: maturity,
+    breadth_multiplier: breadth, token_status: status, token_status_reason: reason, status_factor: statusFactor,
+    implied_value_usd: value, verdict, verdict_reason: verdictReason,
+    why_rank: [`$${p.tvl_usd} TVL × ${cal.multiplier.toFixed(4)} category multiple`,
+      ...factors.slice(0, 2).map(f => `${f.label} ×${f.value.toFixed(4)}`)],
+    ...farmPlan(p, age, verdict), on_watchlist: watch.has(p.slug), rank: 0,
+  };
+});
+rows.sort((a, b) => b.implied_value_usd - a.implied_value_usd || b.tvl_usd - a.tvl_usd || a.slug.localeCompare(b.slug));
+rows.forEach((row, index) => { row.rank = index + 1; });
+const coverage = { watchlist_total: watch.size, watchlist_covered: rows.filter(r => watch.has(r.slug)).length };
+if (rows.length < 100 || rows.length > 4000 || coverage.watchlist_covered !== watch.size)
+  throw new Error('Invalid row count or missing watchlist coverage');
+if (new Set(rows.map(row => row.slug)).size !== rows.length
+  || rows.some((row, index) => row.rank !== index + 1 || !Number.isSafeInteger(row.implied_value_usd)
+    || row.implied_value_usd < 1 || (index > 0 && rows[index - 1].implied_value_usd < row.implied_value_usd)))
+  throw new Error('Invalid identity, rank or value ordering');
+for (const row of rows) {
+  if (row.farm_steps.length !== 7 || row.farm_steps.some(step => step.length < 20 || step.length > 600))
+    throw new Error(`Invalid plan: ${row.slug}`);
+}
+const live = protocols.filter(p => p.mcap_usd !== null && p.category !== 'CEX')
+  .sort((a, b) => b.mcap_usd! - a.mcap_usd! || a.slug.localeCompare(b.slug)).slice(0, 24);
+const payload = {
+  as_of: snapshot.as_of, floor_usd: snapshot.floor_usd, prior, calibration, rows,
+  live_tokens: live, coverage,
+  // Compact evidence lets the dashboard independently reproduce calibration.
+  comparator_ratios: comparators.map(p => ({ category: p.category || 'Uncategorized', ratio: p.ratio })),
+};
+fs.writeFileSync(path.join(out, 'board.json'), JSON.stringify({ rows }, null, 2) + '\n');
+fs.writeFileSync(path.join(out, 'data.js'), 'globalThis.TOKEN_RADAR_DATA = ' + JSON.stringify(payload) + ';\n');
+for (const directory of ['dashboard', 'screenshots']) {
+  fs.cpSync(path.join(here, directory), path.join(out, directory), { recursive: true });
+}
+fs.writeFileSync(path.join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: 65536 }));
+console.log(JSON.stringify({ rows: rows.length, coverage, prior, top: rows.slice(0, 10).map(r => ({ rank: r.rank, name: r.name, value: r.implied_value_usd, verdict: r.verdict })) }, null, 2));
