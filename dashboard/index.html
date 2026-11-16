@@ -3,66 +3,31 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#08111d">
-  <title>Token Radar</title>
+  <title>Token Radar · Evidence desk</title>
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="#" aria-label="Token Radar home"><span class="brand-mark">T<span>R</span></span><span>Token Radar</span></a>
-    <div class="market-meta"><span>Market signals</span><span class="meta-dot">·</span><span id="as-of-top">As of —</span><span class="meta-dot">·</span><span id="row-count">— protocols</span></div>
-    <a class="top-link" href="#live">Live tokens <span aria-hidden="true">↗</span></a>
-  </header>
-
-  <main class="shell">
-    <section class="intro">
-      <div>
-        <p class="eyebrow">Snapshot research <span class="eyebrow-line"></span></p>
-        <h1>Find the next token signal</h1>
-        <p class="intro-copy">The board ranks pre-token protocols by estimated value.</p>
-      </div>
-      <div class="floor-card"><span class="floor-label">TVL floor</span><strong>$50M</strong><span>Protocols above the radar threshold</span></div>
+  <header class="masthead"><a href="#" class="brand">TR<span>Token Radar</span></a><span>RESEARCH DESK / 04</span><span>SEALED SNAPSHOT <b id="snapshot-date">—</b></span></header>
+  <main>
+    <section class="intro"><div><p class="eyebrow">Evidence-first analyst</p><h1>Value the signal. Inspect the evidence.</h1><p>Pre-token candidates ranked from snapshot figures. Every estimate opens into its inputs, live peers and costed field plan.</p></div><div class="coverage"><strong id="coverage">—</strong><span id="universe-count">—</span><span>$50M watchlist floor · below-floor discovery included</span></div></section>
+    <section class="methodology">
+      <div><p class="eyebrow">01 / Value model v3</p><h2>TVL × category × growth × maturity × breadth × status</h2><p>Growth: clamp change to [−60%,120%], use 1 + change/100 × (0.5 if positive, 0.8 if negative), clamp [0.5,1.6]. Maturity: 0.6 + 0.4 × min(age,1095)/1095. Breadth: 1 + 0.05 × min(extra chains,4).</p></div>
+      <div><p class="eyebrow">02 / Calibrated, not hand-picked</p><p>Positive live-token mcap/TVL ratios; exclude ratios &gt;5× category median. Shrink remaining median toward global median <b id="prior">—</b>, with <b>w=n/(n+3)</b>; clamp [0.02,1.5]. Low/high: base × exp(±[half log-IQR + 3/(n+3)]), same clamp.</p></div>
+      <div><p class="eyebrow">03 / Token-status discipline</p><p>No recorded token ≠ no token. Stable assets, wrapped/bridged/staked products and chain signals receive <b>LIKELY TRADING ×0.25</b>; clean candidates ×1. Actual live tokens have their own tab. Tracking age is a proxy, not proven token-free history.</p></div>
+      <p class="method-note">Implied value is an estimate from snapshot figures, not a price promise. Ranges are sensitivity scenarios, not confidence intervals. Missing growth → 0%; missing date → 365-day age assumption. All amounts USD.</p>
     </section>
-
-    <section class="method-band" aria-labelledby="method-title">
-      <div class="method-heading"><h2 id="method-title">How the radar works</h2><span id="coverage" class="coverage">Coverage —</span></div>
-      <div class="method-grid">
-        <article class="method-card"><span class="method-index">01 / VALUE MODEL</span><p>Implied value equals TVL times the shrunk category multiplier times the growth factor times the maturity factor times the breadth factor times the status factor.</p></article>
-        <article class="method-card"><span class="method-index">02 / CALIBRATION</span><p>Each category median comes from live-token comparators, winsorized against extremes, then shrunk toward the overall median of 0.2049 by a weight that grows with comparator count. Confidence is High at 8+, Medium at 4–7, and Low at 3 or fewer.</p></article>
-        <article class="method-card"><span class="method-index">03 / TOKEN SCREEN</span><p>LIKELY TRADING flags stablecoin, wrapped, bridged, or staked signals, an exchange name, a chain itself, or a name beginning with its own chain. Flagged rows are demoted by 0.25; the reason is shown.</p></article>
-      </div>
-      <p class="method-note">Implied value is an estimate from the snapshot’s numbers, not a promise of a token price. Data date: <strong id="method-date">2026-11-14</strong>; TVL floor: <strong>$50 million</strong>.</p>
+    <section class="signals" id="signals" aria-label="Top signals"></section>
+    <nav class="tabs" aria-label="Research views"><button data-tab="board" class="active">Candidate board</button><button data-tab="live">Live-token evidence</button><button data-tab="sandbox">What-if sandbox</button><span>Offline · reproducible · no launch prediction</span></nav>
+    <section id="board-view">
+      <div class="toolbar"><input id="search" type="search" aria-label="Search protocols" placeholder="Search protocol or slug"><select id="category" aria-label="Category"><option value="">All categories</option></select><select id="chain" aria-label="Chain"><option value="">All chains</option></select><select id="status" aria-label="Token status"><option value="">All statuses</option><option>PRE-TOKEN</option><option>LIKELY TRADING</option></select><label><input id="watch" type="checkbox"> Watchlist only</label><button id="reset">Reset</button></div>
+      <div class="board-grid"><section class="panel"><div class="panel-title"><h2>Ranked candidate universe</h2><span id="visible-count">—</span></div><div class="table-scroll"><table><thead><tr><th><button data-sort="rank"># ↕</button></th><th><button data-sort="name">Protocol / category ↕</button></th><th><button data-sort="chain">Status / chain ↕</button></th><th class="num"><button data-sort="tvl_usd">TVL / 7d ↕</button></th><th class="num"><button data-sort="implied_value_usd">Low · base · high ↕</button></th><th>Gas / field plan</th></tr></thead><tbody id="board-body"></tbody></table></div></section>
+      <aside class="panel"><div class="panel-title"><h2>Calibration ledger</h2><span>Mcap / TVL</span></div><p class="panel-copy">Same-category sample counts and shrunk multipliers. Low support widens the scenario range.</p><div class="table-scroll"><table class="calibration"><thead><tr><th>Category</th><th>N</th><th>Raw</th><th>Base</th><th>Support</th></tr></thead><tbody id="calibration-body"></tbody></table></div><p class="panel-copy">N=0 uses the global prior; no synthetic peers. Open any row for the nearest actual comparables.</p></aside></div>
     </section>
-
-    <section class="signals-section" aria-labelledby="signals-title"><div class="section-kicker"><h2 id="signals-title">Top signals</h2><span>Highest implied values</span></div><div id="top-signals" class="signals-row"></div></section>
-
-    <nav class="tabs" aria-label="Token views"><a class="tab active" id="pretab" href="#">Pre-token <span id="pretab-count">—</span></a><a class="tab" id="livetab" href="#live">Live token <span id="livetab-count">24</span></a></nav>
-
-    <section id="pre-view" class="view-section">
-      <div class="toolbar panel">
-        <label class="search-control"><span class="sr-only">Search by name or slug</span><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Search name or slug"></label>
-        <label class="select-control"><span class="sr-only">Filter by category</span><select id="category-filter"><option value="">All categories</option></select></label>
-        <label class="select-control"><span class="sr-only">Filter by chain</span><select id="chain-filter"><option value="">All chains</option></select></label>
-        <label class="watch-toggle"><input id="watch-only" type="checkbox"><span class="toggle-ui"></span><span>Watchlist only</span></label>
-      </div>
-
-      <div class="dashboard-grid">
-        <section class="panel board-panel" aria-labelledby="board-title"><div class="panel-heading"><div><p class="eyebrow">Ranked universe</p><h2 id="board-title">Pre-token board</h2></div><span id="visible-count" class="subtle-count">— rows</span></div>
-          <div class="table-scroll"><table class="data-table board-table"><thead><tr><th><button data-sort="rank">Rank <span>↕</span></button></th><th><button data-sort="name">Protocol <span>↕</span></button></th><th><button data-sort="category">Category <span>↕</span></button></th><th><button data-sort="chain">Chain <span>↕</span></th><th class="numeric"><button data-sort="tvl_usd">TVL <span>↕</span></button></th><th class="numeric"><button data-sort="change_7d">7d change <span>↕</span></button></th><th class="numeric"><button data-sort="implied_value_usd">Implied value <span>↕</span></button></th></tr></thead><tbody id="board-body"></tbody></table><div id="empty-board" class="empty-state" hidden>No protocols match these filters.</div></div>
-        </section>
-        <aside class="panel calibration-panel"><div class="panel-heading"><div><p class="eyebrow">Live-token comparators</p><h2>Calibration</h2></div><span class="calibration-mode">Shrunk median</span></div><p class="panel-description">Category estimates blend winsorized comparator medians with the overall baseline.</p><div class="table-scroll calibration-scroll"><table class="data-table calibration-table"><thead><tr><th>Category</th><th class="numeric">N</th><th class="numeric">Raw</th><th class="numeric">Shrunk</th><th>Confidence</th></tr></thead><tbody id="calibration-body"></tbody></table></div><p class="calibration-foot">Zero comparators use the overall median.</p></aside>
-      </div>
-
-      <section class="panel sandbox-panel"><div class="sandbox-head"><div><p class="eyebrow">Explore assumptions</p><h2>Model sandbox</h2></div><span class="sandbox-note">Sandbox values are for exploration only and do not change the board.</span></div><div class="sandbox-controls"><label>Flat base multiplier override<input id="sandbox-base" type="number" min="0" max="5" step="0.01" value="0.2049"></label><label>Growth weight<input id="sandbox-growth" type="number" min="0" max="2" step="0.01" value="0.5"></label><label>Maturity floor<input id="sandbox-maturity" type="number" min="0" max="1" step="0.01" value="0.6"></label></div><div id="sandbox-strip" class="sandbox-strip"></div></section>
-    </section>
-
-    <section id="live-view" class="panel live-panel" hidden><div class="panel-heading"><div><p class="eyebrow">Market snapshot</p><h2>Live tokens</h2></div><span class="subtle-count">Ranked by real market cap</span></div><div class="table-scroll"><table class="data-table live-table"><thead><tr><th>Rank</th><th>Protocol</th><th>Category</th><th>Chain</th><th class="numeric">TVL</th><th class="numeric">7d change</th><th class="numeric">Market cap</th></tr></thead><tbody id="live-body"></tbody></table></div></section>
+    <section id="live-view" hidden class="panel"><div class="panel-title"><h2>Actual live-token observations</h2><span>Circulating market caps, not implied values · descending mcap</span></div><p class="panel-copy">Separate from launch candidates. These snapshot figures supply the calibration evidence; market cap / TVL is a heuristic, not revenue or FDV.</p><div class="table-scroll"><table><thead><tr><th>#</th><th>Protocol / category</th><th>Chains</th><th class="num">TVL</th><th class="num">Market cap</th><th class="num">Mcap / TVL</th></tr></thead><tbody id="live-body"></tbody></table></div></section>
+    <section id="sandbox-view" hidden class="panel sandbox"><p class="eyebrow">Sensitivity lab</p><h2>What if calibration multiples move?</h2><p>Scale every candidate's base multiple equally. TVL, growth, maturity, breadth and token status stay fixed. This changes dollar estimates, not ranks, and never overwrites the board.</p><label>Multiple shock <strong id="shock-label">100%</strong><input id="shock" type="range" min="25" max="175" value="100"></label><div id="sandbox-results"></div><p>Use the per-row low/high ranges for category-specific uncertainty. This global stress test is a separate assumption.</p></section>
+    <footer><span>Snapshot research / model v3</span><span>No points, allocation or launch date inferred. Inspect official terms before risking capital.</span></footer>
   </main>
-
-  <footer class="footer"><span>Token Radar</span><span id="footer-date">2026-11-14</span></footer>
-
-  <div id="detail-modal" class="modal" aria-hidden="true"><div class="modal-backdrop" data-close></div><section class="detail-dialog" role="dialog" aria-modal="true" aria-labelledby="detail-name"><button class="close-button" type="button" aria-label="Close detail" data-close>×</button><div id="detail-content"></div></section></div>
-  <div id="data-unavailable" class="data-unavailable" hidden>Dashboard data is unavailable.</div>
+  <dialog id="detail"><button id="close-detail" aria-label="Close detail">×</button><div id="detail-content"></div></dialog>
   <script src="../data.js"></script>
   <script src="app.js"></script>
 </body>
