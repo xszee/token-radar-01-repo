@@ -78,6 +78,9 @@ h1 em { font-family: Georgia, serif; font-weight: 400; color: var(--forest); }
 .model-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 18px; margin: 14px 0 12px; padding: 10px 12px; background: #e9ece1; border-left: 3px solid var(--forest); color: #536258; font-size: 10px; }
 .model-strip strong { font-size: 8px; letter-spacing: .12em; color: var(--forest); }
 .model-strip .disclaimer { margin-left: auto; font-style: italic; }
+.test-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 18px; margin: 0 0 12px; padding: 10px 12px; background: #eef0e4; border-left: 3px solid #8c9e78; color: #536258; font-size: 10px; }
+.test-strip strong { font-size: 8px; letter-spacing: .12em; color: var(--forest); }
+.test-strip span { line-height: 1.5; }
 
 /* Board: a full-width reading surface, with fixed column proportions. */
 .tabs { display: flex; align-items: center; gap: 24px; border-bottom: 1px solid var(--line); }
@@ -107,13 +110,14 @@ th[aria-sort] { color: var(--forest); }
 td { font-size: 12px; vertical-align: middle; }
 tbody tr:last-child td { border-bottom: 0; }
 .board th:nth-child(1) { width: 4%; }
-.board th:nth-child(2) { width: 22%; }
-.board th:nth-child(3) { width: 13%; }
-.board th:nth-child(4) { width: 8%; }
-.board th:nth-child(5) { width: 7%; }
-.board th:nth-child(6) { width: 12%; }
-.board th:nth-child(7) { width: 12%; }
-.board th:nth-child(8) { width: 22%; }
+.board th:nth-child(2) { width: 20%; }
+.board th:nth-child(3) { width: 12%; }
+.board th:nth-child(4) { width: 7%; }
+.board th:nth-child(5) { width: 6%; }
+.board th:nth-child(6) { width: 11%; }
+.board th:nth-child(7) { width: 6%; }
+.board th:nth-child(8) { width: 11%; }
+.board th:nth-child(9) { width: 23%; }
 .board td { height: 70px; }
 .board tr:hover { background: #f0f5e6; }
 .rank { color: #7d897f; font-size: 13px; }
@@ -128,6 +132,8 @@ tbody tr:last-child td { border-bottom: 0; }
 .value { font-size: 17px; color: var(--forest); font-weight: 700; letter-spacing: -.03em; }
 .value-track { height: 4px; margin-top: 6px; background: #e7ebdf; border-radius: 4px; overflow: hidden; }
 .value-fill { height: 100%; background: var(--forest); }
+.row-range { display: block; margin-top: 4px; color: var(--muted); font-size: 9px; line-height: 1.4; }
+.odds { font-size: 14px; color: var(--forest); font-weight: 700; }
 .status-pill { display: inline-block; padding: 4px 6px; border-radius: 4px; background: var(--mint); color: var(--forest); font-size: 8px; font-weight: 750; white-space: nowrap; letter-spacing: .035em; }
 .status-pill.trading { color: var(--coral); background: var(--coral-soft); }
 .watch-marker { color: var(--muted); font-size: 8px; display: block; margin-top: 5px; }
@@ -148,6 +154,10 @@ summary { padding: 12px; font-weight: 650; font-size: 11px; }
 summary span { color: var(--muted); margin-left: 10px; font-weight: 400; }
 .calibration { max-height: 320px; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
 .calibration td { font-size: 11px; }
+.test-intro { font-size: 11px; line-height: 1.65; color: #5d6c61; padding: 12px 12px 0; }
+.integrity { margin-top: 18px; padding: 14px 16px; background: #eef0e4; border-left: 3px solid var(--forest); border-radius: 6px; }
+.integrity h3 { margin-bottom: 8px; font-size: 13px; }
+.integrity p { font-size: 11px; line-height: 1.65; color: #5d6c61; }
 .method .method-foot { margin-top: 12px; font-size: 10px; }
 footer { display: flex; justify-content: space-between; margin: 28px 32px 0; padding: 18px 0; border-top: 1px solid var(--line); font-size: 10px; color: var(--muted); }
 #error { position: fixed; bottom: 20px; left: 20px; padding: 20px; background: var(--coral-soft); color: var(--coral); border: 1px solid var(--coral); }
@@ -174,6 +184,7 @@ dialog::backdrop { background: #142c2bc9; backdrop-filter: blur(4px); }
 .result-card span { display: block; color: #cfdfd1; font-size: 10px; }
 .result-card strong { display: block; font-size: 32px; letter-spacing: -.04em; margin: 4px 0 5px; }
 .result-card p { color: #dcebd9; font-size: 10px; line-height: 1.5; }
+.result-card .range-line { margin-top: 6px; color: #bcd2bd; }
 .formula-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin-top: 9px; }
 .formula-card { padding: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 7px; }
 .formula-card span { display: block; font-size: 9px; color: var(--muted); }
