@@ -1,8 +1,10 @@
 # Token Launch Radar
 
-[![token-radar-01](https://img.shields.io/badge/make.fun-token--radar--01-174e42)](https://make.fun/bounty/token-radar-01)
-[![repo](https://img.shields.io/badge/github-xszee%2Ftoken--radar--01--repo-174e42)](https://github.com/xszee/token-radar-01-repo)
-[![board](https://img.shields.io/badge/board-198%20protocols-174e42)](https://github.com/xszee/token-radar-01-repo)
+[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/xszee/token-radar-01-repo/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/xszee/token-radar-01-repo/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+
+The badges above are live: rank links to this entry's place on the make.fun leaderboard, reward to the bounty page.
 
 The radar estimates implied protocol value from snapshot data. Round five rebuilds the valuation model from the snapshot's own figures and tests every value term twice before keeping it.
 
